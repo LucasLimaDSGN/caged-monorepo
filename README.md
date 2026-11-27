@@ -52,14 +52,16 @@ uv run uvicorn caged_api.main:app --reload --host 127.0.0.1 --port 8000
 - Documentacao: http://127.0.0.1:8000/docs
 - Verificacao de saude: http://127.0.0.1:8000/health
 
-A API le a planilha oficial "Tabelas" do Novo CAGED (MTE). Coloque o arquivo em
-`data/raw/` (o nome precisa conter `tabelas` e terminar em `.xlsx`) ou aponte para ele
-com a variavel `CAGED_XLSX`. A planilha e lida uma unica vez, ao iniciar (cerca de
-15 segundos). Sem a planilha, as rotas respondem 503.
+A API le a planilha oficial "Tabelas" do Novo CAGED (MTE), usando as abas sem
+ajustes, incluindo a **Tabela 8** para municipio. A copia validada e
+`data/raw/3-tabelas_Agosto de 2026.xlsx`, com competencias `2020-01` a `2026-08`.
+O arquivo e distribuido via Git LFS. Para outra planilha, use um nome contendo
+`tabelas` e terminando em `.xlsx`, ou configure `CAGED_XLSX`. A planilha e lida
+uma unica vez ao iniciar (cerca de 15 segundos). Sem ela, as rotas respondem 503.
 
 | Rota (todas GET) | O que devolve |
 |---|---|
-| `/api/meta` | periodo disponivel, tipo de serie (com ajustes) e fonte |
+| `/api/meta` | periodo disponivel, tipo de serie (Tabela 8, sem ajustes) e fonte |
 | `/api/states` | UFs com sigla, nome e regiao |
 | `/api/cities?state&q&limit` | municipios (codigo IBGE) |
 | `/api/sectors` | os 5 grupamentos de setor |
@@ -69,10 +71,11 @@ com a variavel `CAGED_XLSX`. A planilha e lida uma unica vez, ao iniciar (cerca 
 
 Meses usam `YYYY-MM`. Parametro invalido responde 422 (mesmo formato do FastAPI) e
 consulta sem dados responde 200 com lista vazia. A planilha **nao cruza municipio com
-setor**, por isso as rotas aceitam um unico filtro por vez. O CORS libera
-`http://localhost:5173` e `http://127.0.0.1:5173` (outras origens: `CAGED_CORS_ORIGINS`,
-separadas por virgula). Com `CAGED_USE_FAKE=1` a API usa dados falsos, sem a planilha.
-Nao ha upload HTTP, banco de dados ou autenticacao.
+setor** e **nao possui ocupacao/CBO**; o frontend mostra dados de setor no Brasil
+quando um setor e selecionado, com aviso explicito. CORS libera as origens locais
+5173 e 5174. Para outras origens, configure `CAGED_CORS_ORIGINS`, separadas por virgula.
+`CAGED_USE_FAKE=1` existe apenas para desenvolvimento/testes; por padrao, a API exige
+a planilha real. Nao ha upload HTTP, banco de dados ou autenticacao.
 
 ## Pacote de Dados
 
@@ -83,7 +86,7 @@ graficos e armazenamento colunar. O backend depende desse pacote pelo workspace.
 ```python
 from caged_analytics.ingestion import load_excel
 
-frame = load_excel("data/raw/caged.xlsx")
+frame = load_excel("data/raw/3-tabelas_Agosto de 2026.xlsx", sheet_name="Tabela 8")
 print(frame.head())
 ```
 
@@ -94,9 +97,9 @@ devera ser definida a partir do volume real dos arquivos.
 
 ## Dados do CAGED
 
-Consulte [data/README.md](data/README.md) antes de adicionar arquivos. Os dados
-originais e processados ficam fora do Git por padrao. Para entrega pelo proprio
-repositorio, configure Git LFS antes de liberar o versionamento dos originais.
+Consulte [data/README.md](data/README.md) antes de adicionar arquivos. A planilha
+oficial validada em `data/raw` e rastreada com Git LFS; outros dados brutos e os
+processados permanecem ignorados por padrao.
 
 ## Frontend e Exploracao
 

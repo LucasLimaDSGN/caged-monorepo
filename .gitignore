@@ -18,5 +18,6 @@ Thumbs.db
 ~$*.xls*
 data/raw/*
 !data/raw/.gitkeep
+!data/raw/*tabelas*.xlsx
 data/processed/*
 !data/processed/.gitkeep

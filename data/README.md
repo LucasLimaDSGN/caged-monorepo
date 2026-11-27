@@ -7,19 +7,29 @@ Preserve os originais. Transformacoes devem gerar novos arquivos em `processed/`
 Registre a origem oficial, competencia, data de obtencao e descricao das colunas
 quando um conjunto de dados for disponibilizado.
 
+## Fonte CAGED Atual
+
+`raw/3-tabelas_Agosto de 2026.xlsx` e a planilha oficial "Tabelas" do Novo CAGED,
+obtida na [pagina do MTE](https://www.gov.br/trabalho-e-emprego/pt-br/assuntos/estatisticas-trabalho/novo-caged)
+e mantida na [pasta oficial Tabelas](https://drive.google.com/drive/folders/1F89h6odTPGIGMb9eDiJKCute9W89QmqN).
+A aba usada pela API e **Tabela 8** (municipio, sem ajustes), com competencias de
+`2020-01` a `2026-08`. `RealData.from_xlsx` carrega as tabelas 6, 7 e 8 sem ajustes.
+
+A Tabela 8 nao contem ocupacao/CBO nem cruza municipio com setor. Os nomes de
+municipio sao mantidos conforme vieram da planilha; esta copia traz nomes sem
+acentos, e o parser nao remove acentos. Restaurar grafia oficial exige uma tabela
+auxiliar de municipios do IBGE, nao uma alteracao nos dados numericos do CAGED.
+
 ## Entrega dos Arquivos
 
-Os conteudos de `raw/` e `processed/` estao ignorados no Git para evitar commits
-acidentais de dados grandes ou informacoes que nao devam ser publicadas.
+`data/raw/*tabelas*.xlsx` e rastreado com Git LFS para que colaboradores recebam a
+mesma fonte sem armazenar o binario diretamente no historico Git. Os demais
+conteudos de `raw/` e `processed/` continuam ignorados por padrao.
 
-Se os originais precisarem ser enviados pelo repositorio:
+Para adicionar uma nova planilha Tabelas:
 
-1. Confirme a permissao de redistribuicao e a ausencia de dados restritos.
-2. Instale e configure Git LFS no repositorio e no servico de hospedagem.
-3. Rastreie os formatos originais com Git LFS, como `data/raw/*.xlsx` e
-   `data/raw/*.xls`, e versione o arquivo `.gitattributes` gerado.
-4. Remova a regra `data/raw/*` do `.gitignore`, mantendo os processados ignorados.
-5. Adicione e versione os originais somente depois dessa configuracao.
-
-Git LFS nao esta configurado nesta estrutura inicial. Uma alternativa e manter
-os arquivos em armazenamento externo e registrar aqui o procedimento de obtencao.
+1. Confirme a origem, permissao de redistribuicao e ausencia de dados restritos.
+2. Use um nome que contenha `tabelas` e termine em `.xlsx`; o padrao ja esta
+   rastreado em `.gitattributes`.
+3. Adicione a planilha com Git LFS, nunca como blob normal do Git.
+4. Atualize neste README o nome do arquivo e o intervalo de competencias.
