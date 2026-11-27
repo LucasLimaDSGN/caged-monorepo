@@ -1,10 +1,10 @@
-import { useDeferredValue, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { NavLink, Navigate, Route, Routes, useSearchParams } from 'react-router';
 import {
   ArrowDownRight, ArrowDownToLine, ArrowRightLeft, ArrowUpRight, ChevronDown,
   ChevronRight, Database, ExternalLink, Info, LayoutDashboard, LogOut, Menu, Minus,
-  SlidersHorizontal, RotateCcw, Search, UserRound, X,
+  SlidersHorizontal, RotateCcw, UserRound, X,
 } from 'lucide-react';
 import {
   Bar, BarChart, CartesianGrid, Legend, Line, LineChart, ReferenceLine,
@@ -44,14 +44,12 @@ function Dashboard({ comparison = false }: { comparison?: boolean }) {
   const [filterOpen, setFilterOpen] = useState(false);
   const [metric, setMetric] = useState<'balance' | 'movement'>('balance');
   const [dimension, setDimension] = useState<'city' | 'sector'>('city');
-  const [search, setSearch] = useState('');
   const [citySearch, setCitySearch] = useState('');
   const [selectedCities, setSelectedCities] = useState<ApiCity[]>([]);
   const [citySelectionInitialized, setCitySelectionInitialized] = useState(false);
   const [filterDraft, setFilterDraft] = useState<Filters>(defaultFilters);
   const [cityDraft, setCityDraft] = useState<ApiCity[]>([]);
   const filterDialogRef = useRef<HTMLDialogElement>(null);
-  const deferredSearch = useDeferredValue(search);
   const metaQuery = useQuery({
     queryKey: ['meta'], queryFn: ({ signal }) => fetchMeta(signal), staleTime: 300_000,
   });
@@ -130,8 +128,6 @@ function Dashboard({ comparison = false }: { comparison?: boolean }) {
   const byCity = [...(data?.byCity ?? [])].sort((first, second) => second.balance - first.balance);
   const bySector = [...(data?.bySector ?? [])].sort((first, second) => second.balance - first.balance);
   const grouped = (comparison || dimension === 'city' ? byCity : bySector);
-  const tableRows = grouped.filter((row) => row.name.toLocaleLowerCase('pt-BR')
-    .includes(deferredSearch.toLocaleLowerCase('pt-BR')));
   const period = `${monthLabel(filters.start.match(validMonth) ? filters.start : defaultStart)}/${filters.start.slice(0, 4)} a ${monthLabel(filters.end.match(validMonth) ? filters.end : defaultEnd)}/${filters.end.slice(0, 4)}`;
   const stateSummary = states.find((state) => state.code === filters.state)?.name ?? filters.state;
   const citySummary = comparison
@@ -202,7 +198,7 @@ function Dashboard({ comparison = false }: { comparison?: boolean }) {
           <NavLink end title="Visao geral" aria-label="Visao geral" to={{ pathname: '/', search: params.toString() }} onClick={() => setMobileMenu(false)} className={({ isActive }) => `${styles.navLink} ${isActive ? styles.active : ''}`}><LayoutDashboard size={19} /><span>Visao geral</span></NavLink>
           <NavLink title="Comparar municipios" aria-label="Comparar municipios" to={{ pathname: '/comparar', search: params.toString() }} onClick={() => setMobileMenu(false)} className={({ isActive }) => `${styles.navLink} ${isActive ? styles.active : ''}`}><ArrowRightLeft size={19} /><span>Comparar municipios</span></NavLink>
           <a className={styles.navLink} title="Fonte oficial do CAGED" aria-label="Fonte oficial do CAGED" href="https://www.gov.br/trabalho-e-emprego/pt-br/assuntos/estatisticas-trabalho/novo-caged" target="_blank" rel="noreferrer"><ExternalLink size={18} /><span>Fonte oficial</span></a>
-          <button className={styles.navLink} type="button" title="Exportar CSV" aria-label="Exportar CSV" onClick={() => exportRows(tableRows)} disabled={!tableRows.length || invalidPeriod || isError}><ArrowDownToLine size={18} /><span>Exportar CSV</span></button>
+          <button className={styles.navLink} type="button" title="Exportar CSV" aria-label="Exportar CSV" onClick={() => exportRows(grouped)} disabled={!grouped.length || invalidPeriod || isError}><ArrowDownToLine size={18} /><span>Exportar CSV</span></button>
         </nav>
         <div className={styles.sidebarBottom}>
           <button className={styles.navLink} title="Sair" aria-label="Sair" onClick={() => setAccountPanel('logout')}><LogOut size={18} /><span>Sair</span></button>
@@ -273,11 +269,11 @@ function Dashboard({ comparison = false }: { comparison?: boolean }) {
                     </div>
                   </section>
 
-                  <section className={`${styles.tableSection} ${styles.panelCard}`} aria-labelledby="table-title">
-                    <div className={styles.sectionHeading}><div><h2 id="table-title">{comparison ? 'Municipios lado a lado' : 'O recorte em detalhe'}<span className={styles.count}>{grouped.length}</span></h2><p>Valores acumulados / {period}</p></div>{!comparison && <div className={styles.segmented} aria-label="Agrupar tabela"><button aria-pressed={dimension === 'city'} onClick={() => setDimension('city')}>Municipios</button><button aria-pressed={dimension === 'sector'} onClick={() => setDimension('sector')}>Setores</button></div>}</div>
-                    <div className={styles.tableToolbar}><label className={styles.search}><Search size={16} /><input aria-label="Pesquisar na tabela" placeholder={dimension === 'sector' && !comparison ? 'Buscar setor...' : 'Buscar municipio...'} value={search} onChange={(event) => setSearch(event.target.value)} />{search && <button title="Limpar pesquisa" aria-label="Limpar pesquisa" onClick={() => setSearch('')}><X size={14} /></button>}</label><span>Ordenado por saldo</span></div>
-                    <div className={styles.tableScroll}><table><caption className={styles.srOnly}>Dados agregados por {dimension === 'sector' && !comparison ? 'setor' : 'municipio'}</caption><thead><tr><th>{dimension === 'sector' && !comparison ? 'Atividade economica' : 'Municipio'}</th><th>Admissoes</th><th>Desligamentos</th><th>Saldo</th><th>Saldo / admissoes</th></tr></thead><tbody>{tableRows.map((row, index) => <tr key={row.name}><th scope="row"><span className={styles.rowIndex}>{String(index + 1).padStart(2, '0')}</span>{row.name}</th><td>{number.format(row.admissions)}</td><td>{number.format(row.dismissals)}</td><td><span className={row.balance >= 0 ? styles.positive : styles.negative}>{signed(row.balance)}</span></td><td><span className={styles.shareBar}><span style={{ width: `${Math.min(100, Math.abs(row.balance / row.admissions * 100))}%` }} /></span>{(row.balance / row.admissions * 100).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}%</td></tr>)}</tbody></table>{!tableRows.length && <p className={styles.noMatches}>Nenhum resultado para "{search}".</p>}</div>
-                    <div className={styles.tableFooter}>{tableRows.length} de {grouped.length} resultados<span>Fonte: Novo CAGED / MTE</span></div>
+                  <section className={`${styles.chartSection} ${styles.panelCard}`} aria-labelledby="detail-chart-title">
+                    <div className={styles.sectionHeading}><div><h2 id="detail-chart-title">Admissoes e desligamentos<span className={styles.count}>{grouped.length}</span></h2><p>Comparacao por {comparison || dimension === 'city' ? 'municipio' : 'setor'} / {period}</p></div>{!comparison && <div className={styles.segmented} aria-label="Agrupar grafico"><button aria-pressed={dimension === 'city'} onClick={() => setDimension('city')}>Municipios</button><button aria-pressed={dimension === 'sector'} onClick={() => setDimension('sector')}>Setores</button></div>}</div>
+                    <div className={`${styles.chart} ${styles.detailChart}`} role="img" aria-label={`Grafico comparando admissoes e desligamentos por ${comparison || dimension === 'city' ? 'municipio' : 'setor'}`}>
+                      <ResponsiveContainer width="100%" height="100%" minWidth={0}><BarChart data={grouped} layout="vertical" margin={{ top: 8, right: 12, left: 2, bottom: 0 }}><CartesianGrid horizontal={false} stroke="#dedede" strokeDasharray="4 4" /><XAxis type="number" tickFormatter={(value: number) => compact.format(value)} tick={{ fontSize: 9 }} tickLine={false} axisLine={false} /><YAxis type="category" dataKey="name" width={132} tickFormatter={(value: string) => value.length > 20 ? `${value.slice(0, 19)}...` : value} tick={{ fontSize: 9 }} tickLine={false} axisLine={false} /><Tooltip labelFormatter={(value) => String(value)} formatter={(value) => number.format(Number(value))} /><Legend iconType="circle" iconSize={7} /><Bar name="Admissoes" dataKey="admissions" fill="#1a1a1a" radius={[0, 4, 4, 0]} maxBarSize={14} /><Bar name="Desligamentos" dataKey="dismissals" fill="#a0a0a0" radius={[0, 4, 4, 0]} maxBarSize={14} /></BarChart></ResponsiveContainer>
+                    </div>
                   </section>
                 </div>
 
