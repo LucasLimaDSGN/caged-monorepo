@@ -81,6 +81,9 @@
 .filterTitle > button { border: 0; background: none; color: var(--ink); padding: 6px; display: grid; place-items: center; }
 .filterFields { display: grid; gap: 10px; min-width: 0; }
 .dateFilters, .categoryFilters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; min-width: 0; }
+.stateFilter { max-width: 360px; }
+.dialogFields .citySearchField { grid-template-columns: max-content minmax(0, 1fr); }
+.citySearchField > small { grid-column: 2; color: #777; font-size: 9px; }
 .filters label, .dialogFields label { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 8px; min-width: 0; font-size: 10px; color: #4d4d4d; }
 .filters input, .filters select, .dialogFields input, .dialogFields select { width: 100%; min-width: 0; height: 38px; border: 1px solid #d9dada; border-radius: 12px; background: #f8f8f8; padding: 0 11px; font-size: 11px; color: var(--ink); }
 .multiSelectField { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: center; gap: 8px; min-width: 0; color: #4d4d4d; font-size: 10px; }
@@ -110,6 +113,7 @@
 .segmented button[aria-pressed='true'] { background: var(--ink); color: #fff; box-shadow: 0 2px 6px #11111120; }
 .chart { height: 225px; width: 100%; margin-top: 14px; font-size: 11px; }
 .sectorChart { height: 238px; }
+.forecastNote { margin: 8px 0 0; color: #666; font-size: 9px; }
 .accessibleData { font-size: 10px; color: #555; margin-top: 8px; }
 .accessibleData summary { cursor: pointer; width: fit-content; padding: 4px 0; }
 .tableSection { padding-bottom: 0; }

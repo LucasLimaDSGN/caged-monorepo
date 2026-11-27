@@ -3,14 +3,15 @@ import type { Filters, Summary } from './labor';
 // Endereco da API. Em outro PC/porta: crie apps/frontend/.env.local com VITE_API_URL=...
 const API_URL: string = import.meta.env.VITE_API_URL ?? 'http://127.0.0.1:8000';
 
-// A API identifica municipios e setores por codigo; o front mostra nomes.
-export const cityCodes: Record<string, number> = {
-  Campinas: 350950, 'Sao Paulo': 355030, Santos: 354850, 'Ribeirao Preto': 354340,
-};
-export const sectorCodes: Record<string, string> = {
-  Servicos: 'SERV', Comercio: 'G', Industria: 'IND', Construcao: 'F', Agropecuaria: 'A',
-};
-const sectorNames = Object.fromEntries(Object.entries(sectorCodes).map(([name, code]) => [code, name]));
+export interface ApiMeta {
+  period: { start: string; end: string };
+  series: 'adjusted' | 'unadjusted';
+  source: string;
+}
+
+export interface ApiState { code: string; name: string; region: string }
+export interface ApiCity { code: number; name: string; state: string }
+export interface ApiSector { code: string; name: string }
 
 interface Totals { admissions: number; dismissals: number; balance: number }
 interface MonthlyItem extends Totals { month: string }
@@ -29,6 +30,25 @@ async function get<T>(path: string, params: Record<string, string>, signal?: Abo
   const response = await fetch(`${API_URL}${path}?${new URLSearchParams(params)}`, { signal });
   if (!response.ok) throw new Error(`API ${response.status} em ${path}`);
   return response.json() as Promise<T>;
+}
+
+export function fetchMeta(signal?: AbortSignal): Promise<ApiMeta> {
+  return get('/api/meta', {}, signal);
+}
+
+export function fetchStates(signal?: AbortSignal): Promise<ApiState[]> {
+  return get('/api/states', {}, signal);
+}
+
+export function fetchCities(state: string, query: string, signal?: AbortSignal): Promise<ApiCity[]> {
+  const params: Record<string, string> = { limit: '200' };
+  if (state !== 'all') params.state = state;
+  if (query.trim().length >= 2) params.q = query.trim();
+  return get('/api/cities', params, signal);
+}
+
+export function fetchSectors(signal?: AbortSignal): Promise<ApiSector[]> {
+  return get('/api/sectors', {}, signal);
 }
 
 const summary = (name: string, value: Totals): Summary => ({
@@ -60,37 +80,51 @@ function sumByMonth(series: MonthlyItem[][]): Summary[] {
  * entao os dados por municipio e por setor vem de consultas separadas.
  */
 export async function fetchLabor(
-  filters: Pick<Filters, 'start' | 'end' | 'sector'>,
-  cities: string[],
+  filters: Pick<Filters, 'start' | 'end' | 'state' | 'sector'>,
+  cities: ApiCity[],
   signal?: AbortSignal,
+  comparison = false,
 ): Promise<LaborData> {
   const period = { start: filters.start, end: filters.end };
-  const codes = cities.map((city) => cityCodes[city]);
 
   const cityData = async (): Promise<{ monthly: Summary[]; byCity: Summary[] }> => {
-    if (codes.length === 0) return { monthly: [], byCity: [] };
-    if (codes.length === 1) { // /compare exige 2 a 5 municipios
-      const one = await get<Movements>('/api/movements', { ...period, city: String(codes[0]) }, signal);
-      return { monthly: one.items.map((i) => summary(i.month, i)), byCity: [summary(cities[0], one.totals)] };
+    if (comparison && cities.length === 0) return { monthly: [], byCity: [] };
+    if (cities.length === 1) {
+      const one = await get<Movements>('/api/movements', { ...period, city: String(cities[0].code) }, signal);
+      return { monthly: one.items.map((i) => summary(i.month, i)), byCity: [summary(cities[0].name, one.totals)] };
     }
-    const many = await get<Compare>('/api/compare', { ...period, cities: codes.join(',') }, signal);
+    if (cities.length > 1) {
+      const many = await get<Compare>('/api/compare', { ...period, cities: cities.map((city) => city.code).join(',') }, signal);
+      return {
+        monthly: sumByMonth(many.series.map((s) => s.items)),
+        byCity: many.series.map((s) => summary(s.name, s.totals)),
+      };
+    }
+
+    const stateFilter: Record<string, string> = filters.state === 'all' ? {} : { state: filters.state };
+    const level = filters.state === 'all' ? 'region' : 'city';
+    const [movements, ranking] = await Promise.all([
+      get<Movements>('/api/movements', { ...period, ...stateFilter }, signal),
+      get<Ranking>('/api/ranking', { ...period, level, ...stateFilter, metric: 'balance', limit: '10' }, signal),
+    ]);
     return {
-      monthly: sumByMonth(many.series.map((s) => s.items)),
-      byCity: many.series.map((s) => summary(s.name, s.totals)),
+      monthly: movements.items.map((item) => summary(item.month, item)),
+      byCity: ranking.items.map((item) => summary(item.name, item)),
     };
   };
 
   const ranking = get<Ranking>('/api/ranking', { ...period, level: 'sector', limit: '10' }, signal);
   const [byCityResult, sectorRanking] = await Promise.all([cityData(), ranking]);
 
-  let bySector = sectorRanking.items.map((item) => summary(sectorNames[item.code] ?? item.name, item));
+  let bySector = sectorRanking.items.map((item) => summary(item.name, item));
   if (filters.sector === 'all') {
     return { ...byCityResult, bySector, notice: bySector.length ? 'Os setores mostram o Brasil inteiro: a planilha do CAGED nao cruza municipio com setor.' : null };
   }
 
   // Setor escolhido: totais e serie mensal passam a ser do setor, no Brasil.
-  const only = await get<Movements>('/api/movements', { ...period, sector: sectorCodes[filters.sector] }, signal);
-  bySector = bySector.filter((row) => row.name === filters.sector);
+  const only = await get<Movements>('/api/movements', { ...period, sector: filters.sector }, signal);
+  const sectorName = sectorRanking.items.find((sector) => sector.code === filters.sector)?.name;
+  bySector = bySector.filter((row) => row.name === sectorName);
   return {
     monthly: only.items.map((i) => summary(i.month, i)),
     byCity: byCityResult.byCity,

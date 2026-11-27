@@ -1,9 +1,11 @@
 # Frontend
 
 Painel React + TypeScript + Vite para consultas e comparacoes do CAGED.
-Os dados vem da API do backend (Novo CAGED, series com ajustes). O painel mostra
-quatro municipios de Sao Paulo e cinco setores economicos. A API precisa estar em
-execucao: veja o README da raiz. Endereco em `VITE_API_URL` (`.env.example`).
+Os dados vem da API do backend, carregada da planilha oficial do Novo CAGED na
+aba Tabela 8 (sem ajustes), atualmente `2020-01` a `2026-08`. Estados, municipios
+e setores sao obtidos do catalogo da API; o filtro de municipio e precedido pela
+UF e permite busca por nome ou codigo IBGE. A API precisa estar em execucao: veja
+o README da raiz. Endereco em `VITE_API_URL` (`.env.example`).
 
 ## Execucao
 
@@ -28,24 +30,30 @@ npm run dev --workspace @caged/frontend -- --port 5174
 - `src/main.tsx`: providers do TanStack Query e React Router.
 - `src/App.tsx`: rotas `/` e `/comparar`, filtros, indicadores, graficos e tabelas.
 - `src/App.module.css`: estilos responsivos e fontes locais.
-- `src/data/api.ts`: cliente da API (`fetchLabor`); converte nomes em codigos e junta as respostas.
+- `src/data/api.ts`: cliente e tipos da API (`fetchMeta`, catalogos e `fetchLabor`).
 - `src/data/api.test.ts`: testes do cliente com `fetch` simulado.
-- `src/data/labor.ts`: tipos, CSV e tendencia. `demoRecords` e `queryLabor` (dados
-  simulados) nao sao mais usados pelo painel.
-- `src/data/labor.test.ts`: testes de filtros, saldo, cancelamento e CSV.
+- `src/data/labor.ts`: tipos do painel, CSV e comparacao de tendencias.
+- `src/data/labor.test.ts`: testes de tendencia, periodo e CSV.
 
 Os filtros de periodo, municipio e setor ficam na URL. A selecao dos municipios
-na comparacao, a pesquisa na tabela e o modo dos graficos ficam em memoria.
+na comparacao, o estado de busca do catalogo, a pesquisa na tabela e o modo dos
+graficos ficam em memoria.
 A exportacao CSV respeita os filtros e a pesquisa da tabela, com codificacao
 UTF-8 e separador ponto e virgula.
 
 ## Integracao com a API
 
-A planilha do CAGED nao cruza municipio com setor, entao o painel faz consultas
+A Tabela 8 nao cruza municipio com setor, entao o painel faz consultas
 separadas: municipios via `/api/compare` (ou `/api/movements` para um so) e setores
 via `/api/ranking?level=sector` (Brasil inteiro). Com um setor escolhido, indicadores
 e evolucao mensal passam a ser do setor no Brasil, e o painel avisa isso na tela.
-Municipios e setores sao mapeados de nome para codigo em `src/data/api.ts`.
+O ranking estadual apresenta os 10 municipios com maior valor para o indicador; o
+catalogo completo e pesquisavel por estado e texto. A planilha nao contem ocupacao
+ou CBO. Os chips de tendencia comparam a primeira e ultima competencia do periodo;
+para saldo exibem a variacao absoluta para evitar percentuais extremos. O grafico
+mensal projeta os tres meses seguintes por media movel recursiva dos ultimos tres
+meses observados. A linha tracejada e uma estimativa didatica, nao um dado oficial
+nem uma previsao publicada pelo MTE.
 
 A interface nao le as planilhas diretamente. Processamento e regras de negocio
 ficam em `packages/analytics`, expostas pela API em `apps/backend`.

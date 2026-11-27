@@ -11,10 +11,13 @@ import {
   ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import {
-  cities, comparePeriodTrend, defaultFilters, sectors, toCsv,
+  comparePeriodTrend, defaultFilters, forecastMovingAverage, toCsv,
   type Filters, type Summary,
 } from './data/labor';
-import { fetchLabor, sumTotals } from './data/api';
+import {
+  fetchCities, fetchLabor, fetchMeta, fetchSectors, fetchStates, sumTotals,
+  type ApiCity, type ApiSector, type ApiState,
+} from './data/api';
 import styles from './App.module.css';
 
 const number = new Intl.NumberFormat('pt-BR');
@@ -23,6 +26,7 @@ const percentage = new Intl.NumberFormat('pt-BR', { style: 'percent', maximumFra
 const monthFormat = new Intl.DateTimeFormat('pt-BR', { month: 'short', timeZone: 'UTC' });
 const monthLabel = (month: string) => monthFormat.format(new Date(`${month}-01T00:00:00Z`)).replace('.', '');
 const signed = (value: number) => `${value > 0 ? '+' : ''}${number.format(value)}`;
+const signedCompact = (value: number) => `${value > 0 ? '+' : ''}${compact.format(value)}`;
 
 function exportRows(rows: Summary[]) {
   const url = URL.createObjectURL(new Blob([toCsv(rows)], { type: 'text/csv;charset=utf-8;' }));
@@ -41,38 +45,99 @@ function Dashboard({ comparison = false }: { comparison?: boolean }) {
   const [metric, setMetric] = useState<'balance' | 'movement'>('balance');
   const [dimension, setDimension] = useState<'city' | 'sector'>('city');
   const [search, setSearch] = useState('');
-  const [selectedCities, setSelectedCities] = useState<string[]>(['Campinas', 'Sao Paulo']);
+  const [citySearch, setCitySearch] = useState('');
+  const [selectedCities, setSelectedCities] = useState<ApiCity[]>([]);
+  const [citySelectionInitialized, setCitySelectionInitialized] = useState(false);
   const [filterDraft, setFilterDraft] = useState<Filters>(defaultFilters);
-  const [cityDraft, setCityDraft] = useState<string[]>(['Campinas', 'Sao Paulo']);
+  const [cityDraft, setCityDraft] = useState<ApiCity[]>([]);
   const filterDialogRef = useRef<HTMLDialogElement>(null);
   const deferredSearch = useDeferredValue(search);
+  const metaQuery = useQuery({
+    queryKey: ['meta'], queryFn: ({ signal }) => fetchMeta(signal), staleTime: 300_000,
+  });
+  const defaultStart = metaQuery.data?.period.start ?? defaultFilters.start;
+  const defaultEnd = metaQuery.data?.period.end ?? defaultFilters.end;
   const filters: Filters = {
-    start: params.get('start') || defaultFilters.start,
-    end: params.get('end') || defaultFilters.end,
+    start: params.get('start') || defaultStart,
+    end: params.get('end') || defaultEnd,
+    state: params.get('state') || defaultFilters.state,
     city: comparison ? 'all' : params.get('city') || 'all',
     sector: params.get('sector') || 'all',
   };
+  const statesQuery = useQuery({
+    queryKey: ['states'], queryFn: ({ signal }) => fetchStates(signal), staleTime: 3_600_000,
+  });
+  const sectorsQuery = useQuery({
+    queryKey: ['sectors'], queryFn: ({ signal }) => fetchSectors(signal), staleTime: 3_600_000,
+  });
+  const cityCatalogState = filterOpen ? filterDraft.state : filters.state;
+  const cityCatalogSearch = filterOpen ? citySearch : filters.city === 'all' ? '' : filters.city;
+  const citiesQuery = useQuery({
+    queryKey: ['cities', cityCatalogState, cityCatalogSearch],
+    queryFn: ({ signal }) => fetchCities(cityCatalogState, cityCatalogSearch, signal),
+    staleTime: 300_000,
+  });
+  const states: ApiState[] = statesQuery.data ?? [];
+  const sectors: ApiSector[] = sectorsQuery.data ?? [];
+  const availableCities = citiesQuery.data ?? [];
+  useEffect(() => {
+    if (comparison && !citySelectionInitialized && !citiesQuery.isFetching && availableCities.length >= 2) {
+      setSelectedCities(availableCities.slice(0, 2));
+      setCitySelectionInitialized(true);
+    }
+  }, [comparison, citySelectionInitialized, citiesQuery.isFetching, availableCities]);
+  const selectedCity = availableCities.find((city) => String(city.code) === filters.city);
+  const cityList = comparison ? selectedCities : selectedCity ? [selectedCity] : [];
   const validMonth = /^\d{4}-(0[1-9]|1[0-2])$/;
   const invalidPeriod = !validMonth.test(filters.start) || !validMonth.test(filters.end)
     || filters.start > filters.end;
-  const cityList = comparison ? selectedCities : filters.city === 'all' ? [...cities] : [filters.city];
-  const { data, isPending, isError, refetch } = useQuery({
-    queryKey: ['labor', filters.start, filters.end, filters.sector, cityList],
-    queryFn: ({ signal }) => fetchLabor(filters, cityList, signal),
-    enabled: !invalidPeriod,
+  const dataQuery = useQuery({
+    queryKey: ['labor', filters.start, filters.end, filters.state, filters.city, filters.sector,
+      cityList.map((city) => city.code)],
+    queryFn: ({ signal }) => fetchLabor(filters, cityList, signal, comparison),
+    enabled: !invalidPeriod && (comparison ? citySelectionInitialized : filters.city === 'all' || selectedCity !== undefined),
   });
+  const data = dataQuery.data;
+  const refetch = dataQuery.refetch;
+  const isPending = metaQuery.isPending || statesQuery.isPending || sectorsQuery.isPending
+    || citiesQuery.isPending || dataQuery.isLoading;
+  const isError = metaQuery.isError || statesQuery.isError || sectorsQuery.isError
+    || citiesQuery.isError || dataQuery.isError;
   const monthly = data?.monthly ?? [];
+  const forecast = forecastMovingAverage(monthly);
+  const lastObservedIndex = monthly.length - 1;
+  const chartMonthly = [
+    ...monthly.map((row, index) => ({
+      ...row,
+      balanceObserved: row.balance,
+      balanceForecast: index === lastObservedIndex && forecast.length ? row.balance : null,
+      admissionsObserved: row.admissions,
+      admissionsForecast: index === lastObservedIndex && forecast.length ? row.admissions : null,
+      dismissalsObserved: row.dismissals,
+      dismissalsForecast: index === lastObservedIndex && forecast.length ? row.dismissals : null,
+    })),
+    ...forecast.map((row) => ({
+      ...row,
+      balanceObserved: null,
+      balanceForecast: row.balance,
+      admissionsObserved: null,
+      admissionsForecast: row.admissions,
+      dismissalsObserved: null,
+      dismissalsForecast: row.dismissals,
+    })),
+  ];
   const total = sumTotals(monthly);
   const byCity = [...(data?.byCity ?? [])].sort((first, second) => second.balance - first.balance);
   const bySector = [...(data?.bySector ?? [])].sort((first, second) => second.balance - first.balance);
   const grouped = (comparison || dimension === 'city' ? byCity : bySector);
   const tableRows = grouped.filter((row) => row.name.toLocaleLowerCase('pt-BR')
     .includes(deferredSearch.toLocaleLowerCase('pt-BR')));
-  const period = `${monthLabel(filters.start.match(validMonth) ? filters.start : '2025-01')}/${filters.start.slice(0, 4)} a ${monthLabel(filters.end.match(validMonth) ? filters.end : '2025-12')}/${filters.end.slice(0, 4)}`;
+  const period = `${monthLabel(filters.start.match(validMonth) ? filters.start : defaultStart)}/${filters.start.slice(0, 4)} a ${monthLabel(filters.end.match(validMonth) ? filters.end : defaultEnd)}/${filters.end.slice(0, 4)}`;
+  const stateSummary = states.find((state) => state.code === filters.state)?.name ?? filters.state;
   const citySummary = comparison
-    ? selectedCities.length === cities.length ? 'Todos os municipios' : `${selectedCities.length} municipios`
-    : filters.city === 'all' ? 'Todos os municipios' : filters.city;
-  const sectorSummary = filters.sector === 'all' ? 'Todos os setores' : filters.sector;
+    ? `${selectedCities.length} municipios`
+    : filters.city === 'all' ? `Todos em ${stateSummary}` : selectedCity?.name ?? filters.city;
+  const sectorSummary = sectors.find((sector) => sector.code === filters.sector)?.name ?? 'Todos os setores';
 
   function trendChip(metricName: 'balance' | 'admissions' | 'dismissals') {
     const trend = comparePeriodTrend(monthly, metricName);
@@ -80,10 +145,14 @@ function Dashboard({ comparison = false }: { comparison?: boolean }) {
       return <span className={`${styles.trendChip} ${styles.trendUnavailable}`} title="Sem duas competencias comparaveis" aria-label="Sem duas competencias comparaveis">—</span>;
     }
 
-    const label = `${trend.direction === 'up' ? 'Aumento' : trend.direction === 'down' ? 'Queda' : 'Sem variacao'} de ${percentage.format(trend.percentage)} entre ${monthLabel(trend.start)}/${trend.start.slice(0, 4)} e ${monthLabel(trend.end)}/${trend.end.slice(0, 4)}`;
+    const changeLabel = metricName === 'balance'
+      ? `${signed(trend.change)} no saldo de empregos`
+      : percentage.format(trend.percentage);
+    const label = `${trend.direction === 'up' ? 'Aumento' : trend.direction === 'down' ? 'Queda' : 'Sem variacao'} de ${changeLabel} entre ${monthLabel(trend.start)}/${trend.start.slice(0, 4)} e ${monthLabel(trend.end)}/${trend.end.slice(0, 4)}`;
     const TrendIcon = trend.direction === 'up' ? ArrowUpRight : trend.direction === 'down' ? ArrowDownRight : Minus;
     const tone = trend.direction === 'up' ? styles.trendUp : trend.direction === 'down' ? styles.trendDown : styles.trendFlat;
-    return <span className={`${styles.trendChip} ${tone}`} title={label} aria-label={label}><TrendIcon size={12} aria-hidden="true" />{percentage.format(trend.percentage)}</span>;
+    const value = metricName === 'balance' ? signedCompact(trend.change) : percentage.format(trend.percentage);
+    return <span className={`${styles.trendChip} ${tone}`} title={label} aria-label={label}><TrendIcon size={12} aria-hidden="true" />{value}</span>;
   }
 
   useEffect(() => {
@@ -94,19 +163,34 @@ function Dashboard({ comparison = false }: { comparison?: boolean }) {
   function openFilters() {
     setFilterDraft(filters);
     setCityDraft(selectedCities);
+    setCitySearch(filters.city === 'all' ? '' : selectedCity?.name ?? filters.city);
     setFilterOpen(true);
   }
 
   function applyFilters() {
     const next = new URLSearchParams(params);
-    for (const key of ['start', 'end', 'city', 'sector'] as const) {
+    for (const key of ['start', 'end', 'state', 'city', 'sector'] as const) {
       const value = filterDraft[key];
       if (value && value !== 'all') next.set(key, value);
       else next.delete(key);
     }
     setParams(next, { replace: true });
     if (comparison) setSelectedCities(cityDraft);
+    else {
+      const selected = availableCities.find((city) => String(city.code) === filterDraft.city);
+      setCitySearch(filterDraft.city === 'all' ? '' : selected?.name ?? filterDraft.city);
+    }
     setFilterOpen(false);
+  }
+
+  function resetFilters() {
+    setFilterDraft({
+      ...defaultFilters,
+      start: metaQuery.data?.period.start ?? defaultFilters.start,
+      end: metaQuery.data?.period.end ?? defaultFilters.end,
+    });
+    setCityDraft([]);
+    setCitySearch('');
   }
 
   return (
@@ -136,7 +220,7 @@ function Dashboard({ comparison = false }: { comparison?: boolean }) {
         <main className={styles.main}>
           <div className={styles.dashboardHeader}>
             <div className={styles.heading}>
-              <p className={styles.eyebrow}>EMPREGO FORMAL / SAO PAULO</p>
+              <p className={styles.eyebrow}>EMPREGO FORMAL / {stateSummary.toLocaleUpperCase('pt-BR')}</p>
               <div className={styles.titleRow}><h1>{comparison ? 'Compare os municipios' : 'Mercado de trabalho'}</h1>{!comparison && <span className={styles.infoWrap}><button className={styles.infoButton} aria-label="Informacoes sobre a base de dados" aria-describedby="data-info-tooltip"><Info size={16} /></button><span id="data-info-tooltip" role="tooltip" className={styles.infoTooltip}>Dados oficiais do Novo CAGED (MTE), series com ajustes.</span></span>}</div>
               <p className={styles.subtitle}>{comparison ? 'Diferentes localidades, um mesmo recorte.' : 'Um olhar sobre os movimentos do emprego formal.'}</p>
             </div>
@@ -163,20 +247,22 @@ function Dashboard({ comparison = false }: { comparison?: boolean }) {
                   <label>De<input aria-label="Periodo inicial" type="month" value={filterDraft.start} onChange={(event) => setFilterDraft((current) => ({ ...current, start: event.target.value }))} /></label>
                   <label>Ate<input aria-label="Periodo final" type="month" value={filterDraft.end} onChange={(event) => setFilterDraft((current) => ({ ...current, end: event.target.value }))} /></label>
                 </div>
+                <label className={styles.stateFilter}>Estado<select aria-label="Estado" value={filterDraft.state} onChange={(event) => { setFilterDraft((current) => ({ ...current, state: event.target.value, city: 'all' })); setCityDraft([]); setCitySearch(''); }}><option value="all">Todos os estados</option>{states.map((state) => <option key={state.code} value={state.code}>{state.name} ({state.code})</option>)}</select></label>
+                <label className={styles.citySearchField}>Buscar municipio<input aria-label="Buscar municipio" type="search" value={citySearch} onChange={(event) => setCitySearch(event.target.value)} placeholder="Digite pelo menos 2 caracteres" /><small>O catálogo mostra até 200 por busca; refine pelo nome para localizar outros municípios.</small></label>
                 <div className={styles.categoryFilters}>
-                  {!comparison && <label>Municipio<select aria-label="Municipio" value={filterDraft.city} onChange={(event) => setFilterDraft((current) => ({ ...current, city: event.target.value }))}><option value="all">Todos os municipios</option>{cities.map((city) => <option key={city}>{city}</option>)}</select></label>}
-                  {comparison && <div className={styles.multiSelectField}><span>Municipios</span><details className={styles.cityMultiSelect}><summary aria-label="Selecionar municipios"><span>{cityDraft.length === 0 ? 'Selecionar municipios' : `${cityDraft.length} municipios selecionados`}</span><ChevronDown size={16} /></summary><div className={styles.cityOptions} role="group" aria-label="Municipios disponiveis">{cities.map((city) => <label key={city}><input type="checkbox" checked={cityDraft.includes(city)} onChange={(event) => setCityDraft(event.target.checked ? [...cityDraft, city] : cityDraft.filter((value) => value !== city))} /><span>{city}</span></label>)}</div></details></div>}
-                  <label>Atividade economica<select aria-label="Atividade economica" value={filterDraft.sector} onChange={(event) => setFilterDraft((current) => ({ ...current, sector: event.target.value }))}><option value="all">Todos os setores</option>{sectors.map((sector) => <option key={sector}>{sector}</option>)}</select></label>
+                  {!comparison && <label>Municipio<select aria-label="Municipio" value={filterDraft.city} onChange={(event) => { const city = availableCities.find((item) => String(item.code) === event.target.value); setFilterDraft((current) => ({ ...current, city: event.target.value })); setCitySearch(city?.name ?? ''); }}><option value="all">Todos os municipios da UF</option>{availableCities.map((city) => <option key={city.code} value={city.code}>{city.name}</option>)}</select></label>}
+                  {comparison && <div className={styles.multiSelectField}><span>Municipios</span><details className={styles.cityMultiSelect}><summary aria-label="Selecionar municipios"><span>{cityDraft.length === 0 ? 'Selecionar municipios' : `${cityDraft.length} municipios selecionados`}</span><ChevronDown size={16} /></summary><div className={styles.cityOptions} role="group" aria-label="Municipios disponiveis">{availableCities.map((city) => <label key={city.code}><input type="checkbox" checked={cityDraft.some((selected) => selected.code === city.code)} onChange={(event) => setCityDraft(event.target.checked ? [...cityDraft, city] : cityDraft.filter((selected) => selected.code !== city.code))} /><span>{city.name}</span></label>)}</div></details></div>}
+                  <label>Atividade economica<select aria-label="Atividade economica" value={filterDraft.sector} onChange={(event) => setFilterDraft((current) => ({ ...current, sector: event.target.value }))}><option value="all">Todos os setores</option>{sectors.map((sector) => <option key={sector.code} value={sector.code}>{sector.name}</option>)}</select></label>
                 </div>
               </div>
-              <div className={styles.filterDialogActions}><button className={styles.filterReset} type="button" onClick={() => { setFilterDraft(defaultFilters); setCityDraft([...cities]); }}><RotateCcw size={14} />Limpar filtros</button><button type="button" onClick={() => setFilterOpen(false)}>Cancelar</button><button type="submit">Aplicar filtros</button></div>
+              <div className={styles.filterDialogActions}><button className={styles.filterReset} type="button" onClick={resetFilters}><RotateCcw size={14} />Limpar filtros</button><button type="button" onClick={() => setFilterOpen(false)}>Cancelar</button><button type="submit">Aplicar filtros</button></div>
             </form>
           </dialog>}
 
           {invalidPeriod ? <div role="alert" className={styles.empty}>Informe um periodo valido, com a data inicial anterior ou igual a final.</div>
             : isError ? <div role="alert" className={styles.empty}>Nao foi possivel carregar os dados.<button onClick={() => void refetch()}>Tentar novamente</button></div>
             : isPending ? <div role="status" className={styles.empty}>Carregando indicadores...</div>
-            : !monthly.length ? <div className={styles.empty}><Database size={30} /><h2>Nenhum resultado neste recorte</h2><p>{comparison && !selectedCities.length ? 'Nenhum municipio selecionado.' : 'Nao ha dados para este recorte.'}</p><button onClick={() => { setParams({}); setSelectedCities(['Campinas', 'Sao Paulo']); }}>Restaurar consulta</button></div>
+            : !monthly.length ? <div className={styles.empty}><Database size={30} /><h2>Nenhum resultado neste recorte</h2><p>{comparison && !selectedCities.length ? 'Nenhum municipio selecionado.' : 'Nao ha dados para este recorte.'}</p><button onClick={() => { setParams({}); setSelectedCities([]); setCitySelectionInitialized(false); }}>Restaurar consulta</button></div>
             : <>
               <div className={styles.dashboardGrid}>
                 <div className={styles.dashboardColumn}>
@@ -205,9 +291,10 @@ function Dashboard({ comparison = false }: { comparison?: boolean }) {
 
                   <section className={`${styles.chartSection} ${styles.panelCard}`} aria-labelledby="monthly-chart-title">
                     <div className={styles.sectionHeading}><div><h2 id="monthly-chart-title">{comparison ? 'Evolucao conjunta' : 'O emprego ao longo do ano'}</h2><p>{comparison ? 'Movimentacao mensal das localidades selecionadas' : 'Movimentacao mensal no periodo'}</p></div>{!comparison && <div className={styles.segmented} aria-label="Indicador do grafico"><button aria-pressed={metric === 'balance'} onClick={() => setMetric('balance')}>Saldo</button><button aria-pressed={metric === 'movement'} onClick={() => setMetric('movement')}>Movimentacoes</button></div>}</div>
-                    <div className={styles.chart} role="img" aria-label="Grafico de movimentacao mensal; valores detalhados abaixo">
-                      <ResponsiveContainer width="100%" height="100%" minWidth={0}><LineChart data={monthly} margin={{ top: 16, right: 12, left: 0, bottom: 4 }}><CartesianGrid vertical={false} stroke="#dedede" strokeDasharray="4 4" /><XAxis dataKey="name" tickFormatter={monthLabel} tick={{ fontSize: 10 }} tickLine={false} axisLine={false} minTickGap={18} /><YAxis tickFormatter={(value: number) => compact.format(value)} tick={{ fontSize: 10 }} tickLine={false} axisLine={false} width={43} /><Tooltip labelFormatter={(value) => monthLabel(String(value))} formatter={(value) => number.format(Number(value))} /><ReferenceLine y={0} stroke="#999" />{metric === 'balance' ? <Line name="Saldo" dataKey="balance" stroke="#1a1a1a" strokeWidth={2.5} dot={{ r: 3, fill: '#fff', strokeWidth: 2 }} activeDot={{ r: 5 }} /> : <><Legend iconType="circle" iconSize={7} /><Line name="Admissoes" dataKey="admissions" stroke="#1a1a1a" strokeWidth={2.5} dot={false} /><Line name="Desligamentos" dataKey="dismissals" stroke="#8a8a8a" strokeWidth={2.5} dot={false} /></>}</LineChart></ResponsiveContainer>
+                    <div className={styles.chart} role="img" aria-label={forecast.length ? 'Grafico mensal com valores observados e projecao demonstrativa por media movel de tres meses' : 'Grafico de movimentacao mensal; valores detalhados abaixo'}>
+                      <ResponsiveContainer width="100%" height="100%" minWidth={0}><LineChart data={chartMonthly} margin={{ top: 16, right: 12, left: 0, bottom: 4 }}><CartesianGrid vertical={false} stroke="#dedede" strokeDasharray="4 4" /><XAxis dataKey="name" tickFormatter={monthLabel} tick={{ fontSize: 10 }} tickLine={false} axisLine={false} minTickGap={18} /><YAxis tickFormatter={(value: number) => compact.format(value)} tick={{ fontSize: 10 }} tickLine={false} axisLine={false} width={43} /><Tooltip labelFormatter={(value) => monthLabel(String(value))} formatter={(value) => number.format(Number(value))} /><ReferenceLine y={0} stroke="#999" />{metric === 'balance' ? <><Line name="Saldo observado" dataKey="balanceObserved" stroke="#1a1a1a" strokeWidth={2.5} dot={{ r: 3, fill: '#fff', strokeWidth: 2 }} activeDot={{ r: 5 }} />{forecast.length > 0 && <><Legend iconType="circle" iconSize={7} /><Line name="Projecao (media movel 3m)" dataKey="balanceForecast" stroke="#777" strokeWidth={2} strokeDasharray="5 5" dot={false} /></>}</> : <><Legend iconType="circle" iconSize={7} /><Line name="Admissoes" dataKey="admissionsObserved" stroke="#1a1a1a" strokeWidth={2.5} dot={false} /><Line name="Desligamentos" dataKey="dismissalsObserved" stroke="#8a8a8a" strokeWidth={2.5} dot={false} />{forecast.length > 0 && <><Line name="Admissoes projetadas" dataKey="admissionsForecast" stroke="#1a1a1a" strokeWidth={2} strokeDasharray="5 5" dot={false} /><Line name="Desligamentos projetados" dataKey="dismissalsForecast" stroke="#8a8a8a" strokeWidth={2} strokeDasharray="5 5" dot={false} /></>}</>}</LineChart></ResponsiveContainer>
                     </div>
+                    {forecast.length > 0 && <p className={styles.forecastNote}>Projecao indicativa por media movel dos ultimos tres meses; nao e dado oficial.</p>}
                     <details className={styles.accessibleData}><summary>Dados mensais</summary><div className={styles.tableScroll}><table><caption className={styles.srOnly}>Valores mensais do grafico</caption><thead><tr><th>Mes</th><th>Admissoes</th><th>Desligamentos</th><th>Saldo</th></tr></thead><tbody>{monthly.map((row) => <tr key={row.name}><th scope="row">{row.name}</th><td>{number.format(row.admissions)}</td><td>{number.format(row.dismissals)}</td><td>{signed(row.balance)}</td></tr>)}</tbody></table></div></details>
                   </section>
                 </div>
