@@ -147,7 +147,7 @@ class FakeData:
             city
             for city in CITIES
             if (state is None or city.state == state)
-            and (q is None or _plain(q) in _plain(city.name))
+            and (q is None or _plain(q) in _plain(city.name) or q.strip() in str(city.code))
         ]
         return sorted(found, key=lambda city: city.name)[:limit]
 

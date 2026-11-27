@@ -4,10 +4,13 @@ Sem ler a planilha de verdade: montamos as tres tabelas de `load_tabelas` na mao
 conferir a conta (e a integracao com as funcoes do Davi) com numeros faceis de somar.
 """
 
+from pathlib import Path
+
 import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
+import caged_api.real_data as real_data_module
 from caged_analytics.tabelas import TabelasResult
 from caged_api.data import get_data
 from caged_api.main import app
@@ -75,6 +78,21 @@ def data() -> RealData:
     return RealData(TabelasResult(municipio, setor, uf))
 
 
+def test_from_xlsx_seleciona_tabela_8_sem_ajustes(monkeypatch, data):
+    options = {}
+
+    def fake_load_tabelas(path, **kwargs):
+        options.update(kwargs)
+        return TabelasResult(data.municipio, data.setor, data.uf, com_ajustes=kwargs["com_ajustes"])
+
+    monkeypatch.setattr(real_data_module, "load_tabelas", fake_load_tabelas)
+
+    source = RealData.from_xlsx(Path("Tabelas.xlsx"))
+
+    assert options["com_ajustes"] is False
+    assert source.get_meta().series == "unadjusted"
+
+
 @pytest.fixture
 def client(data):
     app.dependency_overrides[get_data] = lambda: data
@@ -99,6 +117,7 @@ def test_estados_ordenados_com_regiao(data):
 def test_cidades_ignoram_nao_identificado_e_buscam_sem_acento(data):
     assert [c.code for c in data.list_cities(None, None, 50)] == [310620, 350950, 317020]
     assert [c.name for c in data.list_cities("MG", "UBERL", 50)] == ["Uberlandia"]
+    assert [c.name for c in data.list_cities("SP", "350950", 50)] == ["Campinas"]
     assert data.list_cities(None, None, 1)[0].name == "Belo Horizonte"
 
 

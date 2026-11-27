@@ -33,10 +33,11 @@ REGION_CODES = {"Norte": "N", "Nordeste": "NE", "Centro-Oeste": "CO", "Sudeste":
 class RealData:
     @classmethod
     def from_xlsx(cls, xlsx: Path) -> "RealData":
-        return cls(load_tabelas(xlsx), str(xlsx))
+        return cls(load_tabelas(xlsx, com_ajustes=False), str(xlsx))
 
     def __init__(self, res: TabelasResult, origin: str = "tabelas") -> None:
         self.issues = res.issues
+        self.com_ajustes = res.com_ajustes
         if res.municipio.empty or res.uf.empty or res.setor.empty:
             raise RuntimeError(f"planilha sem dados utilizaveis: {origin}")
         self.municipio = res.municipio[res.municipio["municipio_identificado"]]
@@ -66,8 +67,12 @@ class RealData:
     def get_meta(self) -> Meta:
         return Meta(
             period=self.period,
-            series="adjusted",
-            source="Novo CAGED (MTE), planilha Tabelas, séries com ajustes",
+            series="adjusted" if self.com_ajustes else "unadjusted",
+            source=(
+                "Novo CAGED (MTE), planilha Tabelas, séries com ajustes"
+                if self.com_ajustes
+                else "Novo CAGED (MTE), planilha Tabelas, série sem ajustes (Tabela 8)"
+            ),
         )
 
     def list_states(self) -> list[State]:
@@ -77,7 +82,8 @@ class RealData:
         found = [
             c
             for c in self.cities
-            if (state is None or c.state == state) and (q is None or _plain(q) in _plain(c.name))
+            if (state is None or c.state == state)
+            and (q is None or _plain(q) in _plain(c.name) or q.strip() in str(c.code))
         ]
         return found[:limit]
 
