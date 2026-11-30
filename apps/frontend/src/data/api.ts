@@ -19,8 +19,12 @@ interface Movements { items: MonthlyItem[]; totals: Totals }
 interface Compare { series: { code: number; name: string; items: MonthlyItem[]; totals: Totals }[] }
 interface Ranking { items: (Totals & { code: string | number; name: string })[] }
 
+export interface CityMonthlySeries { code: number; name: string; items: Summary[] }
+
 export interface LaborData {
   monthly: Summary[]; // name = mes (YYYY-MM)
+  cityMonthly: Summary[];
+  citySeries: CityMonthlySeries[];
   byCity: Summary[];
   bySector: Summary[];
   notice: string | null;
@@ -49,6 +53,22 @@ export function fetchCities(state: string, query: string, signal?: AbortSignal):
 
 export function fetchSectors(signal?: AbortSignal): Promise<ApiSector[]> {
   return get('/api/sectors', {}, signal);
+}
+
+export async function fetchCitySeries(city: number, start: string, end: string, signal?: AbortSignal): Promise<Summary[]> {
+  const data = await get<Movements>('/api/movements', { city: String(city), start, end }, signal);
+  return data.items.map((item) => summary(item.month, item));
+}
+
+export async function fetchCitiesSeries(cities: ApiCity[], start: string, end: string, signal?: AbortSignal): Promise<CityMonthlySeries[]> {
+  if (!cities.length) return [];
+  if (cities.length === 1) {
+    return [{ code: cities[0].code, name: cities[0].name, items: await fetchCitySeries(cities[0].code, start, end, signal) }];
+  }
+  const data = await get<Compare>('/api/compare', { cities: cities.map((city) => city.code).join(','), start, end }, signal);
+  return data.series.map((city) => ({
+    code: city.code, name: city.name, items: city.items.map((item) => summary(item.month, item)),
+  }));
 }
 
 const summary = (name: string, value: Totals): Summary => ({
@@ -87,17 +107,19 @@ export async function fetchLabor(
 ): Promise<LaborData> {
   const period = { start: filters.start, end: filters.end };
 
-  const cityData = async (): Promise<{ monthly: Summary[]; byCity: Summary[] }> => {
-    if (comparison && cities.length === 0) return { monthly: [], byCity: [] };
+  const cityData = async (): Promise<{ monthly: Summary[]; byCity: Summary[]; citySeries: CityMonthlySeries[] }> => {
+    if (comparison && cities.length === 0) return { monthly: [], byCity: [], citySeries: [] };
     if (cities.length === 1) {
       const one = await get<Movements>('/api/movements', { ...period, city: String(cities[0].code) }, signal);
-      return { monthly: one.items.map((i) => summary(i.month, i)), byCity: [summary(cities[0].name, one.totals)] };
+      const monthly = one.items.map((item) => summary(item.month, item));
+      return { monthly, byCity: [summary(cities[0].name, one.totals)], citySeries: [{ code: cities[0].code, name: cities[0].name, items: monthly }] };
     }
     if (cities.length > 1) {
       const many = await get<Compare>('/api/compare', { ...period, cities: cities.map((city) => city.code).join(',') }, signal);
       return {
         monthly: sumByMonth(many.series.map((s) => s.items)),
         byCity: many.series.map((s) => summary(s.name, s.totals)),
+        citySeries: many.series.map((city) => ({ code: city.code, name: city.name, items: city.items.map((item) => summary(item.month, item)) })),
       };
     }
 
@@ -110,6 +132,7 @@ export async function fetchLabor(
     return {
       monthly: movements.items.map((item) => summary(item.month, item)),
       byCity: ranking.items.map((item) => summary(item.name, item)),
+      citySeries: [],
     };
   };
 
@@ -118,7 +141,7 @@ export async function fetchLabor(
 
   let bySector = sectorRanking.items.map((item) => summary(item.name, item));
   if (filters.sector === 'all') {
-    return { ...byCityResult, bySector, notice: bySector.length ? 'Os setores mostram o Brasil inteiro: a planilha do CAGED nao cruza municipio com setor.' : null };
+    return { ...byCityResult, cityMonthly: byCityResult.monthly, bySector, notice: bySector.length ? 'Os setores mostram o Brasil inteiro: a planilha do CAGED nao cruza municipio com setor.' : null };
   }
 
   // Setor escolhido: totais e serie mensal passam a ser do setor, no Brasil.
@@ -127,6 +150,8 @@ export async function fetchLabor(
   bySector = bySector.filter((row) => row.name === sectorName);
   return {
     monthly: only.items.map((i) => summary(i.month, i)),
+    cityMonthly: byCityResult.monthly,
+    citySeries: byCityResult.citySeries,
     byCity: byCityResult.byCity,
     bySector,
     notice: 'Com um setor escolhido, indicadores e evolucao mensal sao do setor no Brasil inteiro (a planilha nao cruza municipio com setor). O grafico de municipios segue sem o filtro de setor.',

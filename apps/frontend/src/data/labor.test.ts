@@ -1,7 +1,44 @@
 import { describe, expect, it } from 'vitest';
-import { comparePeriodTrend, defaultFilters, forecastMovingAverage, toCsv } from './labor';
+import { compareCitiesMonthly, compareMonthlyBalances, comparePeriodTrend, defaultFilters, forecastMovingAverage, previousYearPeriod, toCsv } from './labor';
 
 describe('helpers do painel', () => {
+  it('desloca o intervalo exatamente um ano, inclusive entre anos, e respeita a cobertura', () => {
+    expect(previousYearPeriod('2025-11', '2026-03', '2020-01', '2026-08'))
+      .toEqual({ start: '2024-11', end: '2025-03' });
+    expect(previousYearPeriod('2020-01', '2020-03', '2020-01', '2026-08')).toBeNull();
+    expect(previousYearPeriod('2020-01', '2022-03', '2020-01', '2026-08'))
+      .toEqual({ start: '2020-01', end: '2021-03' });
+    expect(previousYearPeriod('2025-04', '2025-02', '2020-01', '2026-08')).toBeNull();
+  });
+
+  it('alinha meses ao ano anterior, incluindo virada de ano e meses ausentes', () => {
+    const row = (name: string, balance: number) => ({ name, balance, admissions: 0, dismissals: 0 });
+    expect(compareMonthlyBalances(
+      [row('2025-12', 8), row('2026-01', -3), row('2026-02', 7)],
+      [row('2024-12', 0), row('2025-01', 10)],
+    )).toEqual([
+      { name: '2025-12', current: 8, previous: 0 },
+      { name: '2026-01', current: -3, previous: 10 },
+      { name: '2026-02', current: 7, previous: null },
+    ]);
+  });
+
+  it('mantem os saldos de cada municipio e periodo separados mes a mes', () => {
+    const row = (name: string, balance: number) => ({ name, balance, admissions: 0, dismissals: 0 });
+    const current = [
+      { code: 1, items: [row('2025-01', 10), row('2025-02', -4)] },
+      { code: 2, items: [row('2025-01', 20), row('2025-02', 0)] },
+    ];
+    const previous = [
+      { code: 1, items: [row('2024-01', 3), row('2024-02', 7)] },
+      { code: 2, items: [row('2024-01', -2)] },
+    ];
+    expect(compareCitiesMonthly(current, previous)).toEqual([
+      { name: '2025-01', current_1: 10, previous_1: 3, current_2: 20, previous_2: -2 },
+      { name: '2025-02', current_1: -4, previous_1: 7, current_2: 0, previous_2: null },
+    ]);
+  });
+
   it('usa o periodo real atual como fallback e inicia em Sao Paulo', () => {
     expect(defaultFilters).toEqual({
       start: '2020-01', end: '2026-08', state: 'SP', city: 'all', sector: 'all',

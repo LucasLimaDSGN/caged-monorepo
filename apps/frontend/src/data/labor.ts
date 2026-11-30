@@ -13,6 +13,11 @@ export interface Summary {
   balance: number;
 }
 
+export interface CitySeriesInput {
+  code: number;
+  items: Summary[];
+}
+
 export interface PeriodTrend {
   direction: 'up' | 'down' | 'flat';
   change: number;
@@ -24,6 +29,45 @@ export interface PeriodTrend {
 export const defaultFilters: Filters = {
   start: '2020-01', end: '2026-08', state: 'SP', city: 'all', sector: 'all',
 };
+
+export function previousYearMonth(month: string): string {
+  return `${String(Number(month.slice(0, 4)) - 1).padStart(4, '0')}${month.slice(4)}`;
+}
+
+export function previousYearPeriod(start: string, end: string, availableStart: string, availableEnd: string): { start: string; end: string } | null {
+  const validMonth = /^\d{4}-(0[1-9]|1[0-2])$/;
+  if (!validMonth.test(start) || !validMonth.test(end) || start > end) return null;
+  const previousStart = previousYearMonth(start);
+  const previousEnd = previousYearMonth(end);
+  if (previousEnd < availableStart || previousStart > availableEnd) return null;
+  return {
+    start: previousStart < availableStart ? availableStart : previousStart,
+    end: previousEnd > availableEnd ? availableEnd : previousEnd,
+  };
+}
+
+export function compareMonthlyBalances(current: Summary[], previous: Summary[]): { name: string; current: number; previous: number | null }[] {
+  const previousBalances = new Map(previous.map((row) => [row.name, row.balance]));
+  return current.map((row) => ({
+    name: row.name,
+    current: row.balance,
+    previous: previousBalances.get(previousYearMonth(row.name)) ?? null,
+  }));
+}
+
+export function compareCitiesMonthly(current: CitySeriesInput[], previous: CitySeriesInput[]): Record<string, string | number | null>[] {
+  const months = [...new Set(current.flatMap((city) => city.items.map((item) => item.name)))].sort();
+  const previousByCity = new Map(previous.map((city) => [city.code, new Map(city.items.map((item) => [item.name, item.balance]))]));
+  const currentByCity = new Map(current.map((city) => [city.code, new Map(city.items.map((item) => [item.name, item.balance]))]));
+  return months.map((month) => {
+    const row: Record<string, string | number | null> = { name: month };
+    for (const city of current) {
+      row[`current_${city.code}`] = currentByCity.get(city.code)?.get(month) ?? null;
+      row[`previous_${city.code}`] = previousByCity.get(city.code)?.get(previousYearMonth(month)) ?? null;
+    }
+    return row;
+  });
+}
 
 export function comparePeriodTrend(
   rows: Summary[],

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { fetchCities, fetchLabor, type ApiCity } from './api';
+import { fetchCities, fetchCitiesSeries, fetchCitySeries, fetchLabor, type ApiCity } from './api';
 
 const month = (m: string, admissions: number, dismissals: number) =>
   ({ month: m, admissions, dismissals, balance: admissions - dismissals });
@@ -33,6 +33,25 @@ const saoPaulo: ApiCity = { code: 355030, name: 'Sao Paulo', state: 'SP' };
 afterEach(() => vi.unstubAllGlobals());
 
 describe('fetchLabor', () => {
+  it('consulta o saldo do municipio no periodo anterior sem aplicar setor', async () => {
+    const calls = mockApi({
+      '/api/movements': { items: [month('2024-01', 20, 25)], totals: { admissions: 20, dismissals: 25, balance: -5 } },
+    });
+    await expect(fetchCitySeries(350950, '2024-01', '2024-03')).resolves.toEqual([
+      { name: '2024-01', admissions: 20, dismissals: 25, balance: -5 },
+    ]);
+    const url = new URL(calls[0]);
+    expect(url.searchParams.get('city')).toBe('350950');
+    expect(url.searchParams.get('start')).toBe('2024-01');
+    expect(url.searchParams.get('end')).toBe('2024-03');
+    expect(url.searchParams.has('sector')).toBe(false);
+  });
+
+  it('nao transforma um periodo anterior sem dados em saldo zero', async () => {
+    mockApi({ '/api/movements': { items: [], totals: { admissions: 0, dismissals: 0, balance: 0 } } });
+    await expect(fetchCitySeries(350950, '2024-01', '2024-03')).resolves.toEqual([]);
+  });
+
   it('soma os municipios por mes e usa nomes de setor do front', async () => {
     mockApi({ ...sectors, '/api/compare': compare, '/api/ranking': ranking });
     const data = await fetchLabor({ start: '2025-01', end: '2025-02', state: 'SP', sector: 'all' }, [campinas, saoPaulo]);
@@ -41,6 +60,7 @@ describe('fetchLabor', () => {
       { name: '2025-02', admissions: 132, dismissals: 86, balance: 46 },
     ]);
     expect(data.byCity.map((row) => row.name)).toEqual(['Campinas', 'Sao Paulo']);
+    expect(data.citySeries.map((city) => [city.code, city.items[0].balance])).toEqual([[350950, 6], [355030, 10]]);
     expect(data.bySector.map((row) => row.name)).toEqual(['Servicos', 'Industria geral']);
   });
 
@@ -53,6 +73,27 @@ describe('fetchLabor', () => {
     const data = await fetchLabor({ start: '2025-01', end: '2025-01', state: 'SP', sector: 'all' }, [campinas]);
     expect(calls.some((url) => url.includes('/api/movements') && url.includes('city=350950'))).toBe(true);
     expect(data.byCity).toEqual([{ name: 'Campinas', admissions: 10, dismissals: 4, balance: 6 }]);
+    expect(data.citySeries[0].items[0].balance).toBe(6);
+  });
+
+  it('consulta as séries anteriores de cada município sem somá-las', async () => {
+    const calls = mockApi({ '/api/compare': compare });
+    const result = await fetchCitiesSeries([campinas, saoPaulo], '2024-01', '2024-02');
+    expect(result.map((city) => [city.code, city.items[0].balance])).toEqual([[350950, 6], [355030, 10]]);
+    const url = new URL(calls[0]);
+    expect(url.searchParams.get('cities')).toBe('350950,355030');
+    expect(url.searchParams.get('start')).toBe('2024-01');
+    expect(url.searchParams.has('sector')).toBe(false);
+  });
+
+  it('consulta o ano anterior de um município sem usar a rota de comparação', async () => {
+    const calls = mockApi({
+      '/api/movements': { items: [month('2024-01', 10, 4)], totals: { admissions: 10, dismissals: 4, balance: 6 } },
+    });
+    const result = await fetchCitiesSeries([campinas], '2024-01', '2024-01');
+    expect(result[0].items[0].balance).toBe(6);
+    expect(calls.some((url) => url.includes('/api/movements') && url.includes('city=350950'))).toBe(true);
+    expect(calls.some((url) => url.includes('/api/compare'))).toBe(false);
   });
 
   it('com setor escolhido, os indicadores passam a ser do setor e avisa', async () => {
@@ -63,6 +104,10 @@ describe('fetchLabor', () => {
     });
     const data = await fetchLabor({ start: '2025-01', end: '2025-01', state: 'SP', sector: 'IND' }, [campinas, saoPaulo]);
     expect(data.monthly).toEqual([{ name: '2025-01', admissions: 300, dismissals: 310, balance: -10 }]);
+    expect(data.cityMonthly).toEqual([
+      { name: '2025-01', admissions: 110, dismissals: 94, balance: 16 },
+      { name: '2025-02', admissions: 132, dismissals: 86, balance: 46 },
+    ]);
     expect(data.bySector.map((row) => row.name)).toEqual(['Industria geral']);
     expect(data.notice).toContain('nao cruza');
   });
@@ -96,5 +141,17 @@ describe('fetchLabor', () => {
     await fetchLabor({ start: '2025-01', end: '2025-01', state: 'MG', sector: 'all' }, []);
     expect(calls.some((url) => url.includes('/api/movements') && url.includes('state=MG'))).toBe(true);
     expect(calls.some((url) => url.includes('/api/ranking') && url.includes('level=city') && url.includes('state=MG'))).toBe(true);
+  });
+
+  it('consulta o Brasil e o ranking de regioes ao selecionar todos os estados', async () => {
+    const calls = mockApi({
+      '/api/movements': { items: [month('2025-01', 40, 30)], totals: { admissions: 40, dismissals: 30, balance: 10 } },
+      '/api/ranking': ranking,
+    });
+    await fetchLabor({ start: '2025-01', end: '2025-01', state: 'all', sector: 'all' }, []);
+    const movements = new URL(calls.find((url) => url.includes('/api/movements'))!);
+    const regions = new URL(calls.find((url) => url.includes('level=region'))!);
+    expect(movements.searchParams.has('state')).toBe(false);
+    expect(regions.searchParams.has('state')).toBe(false);
   });
 });
